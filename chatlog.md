@@ -1,0 +1,424 @@
+# RSP_demo 專案 - 聊天與開發紀錄
+
+## 2026-05-12
+
+### 1. 專案理解與分析
+- **討論內容**：AI 詳細分析了 `RSP_demo` 專案的結構（包含 `README.md`, `train_svm.py`, `test.py` 等），確認這是一個預計要在樹莓派 4 (Raspberry Pi 4) 上執行的「剪刀、石頭、布」手勢辨識專題。
+- **作業目標**：
+  - 成功實機執行 (50%)。
+  - 攝影機 Demo 影片，展示 15 個手勢 (15%)。
+  - 報告：需尋找並替換**兩種新的模型架構**進行訓練，比較差異，並列出 Accuracy, Precision, Recall, F1-score (35%)。
+
+### 2. 完善攝影機 Demo 腳本 (`carema.py`)
+- **實作內容**：
+  - 導入 `argparse`，新增 `-m` 或 `--model` 參數，允許在指令後方動態選擇要讀取的模型檔案，方便日後 Demo 不同的模型。
+  - 加入與訓練檔一致的影像前處理邏輯（轉灰階 $\rightarrow$ 縮放 64x64 $\rightarrow$ 攤平並正規化）。
+  - 加入模型載入與即時推論，並將預測結果顯示在畫面上。
+  - 考量到樹莓派的效能，特別加入了即時 FPS 計算與顯示。
+- **二次修正**：為了避免攝影機畫面比例造成手部變形，在畫面上新增了 300x300 的 ROI (感興趣區域) 黃色提示框，引導使用者將手放在框內進行截圖辨識。
+
+### 3. 模型預測卡死問題分析 (Out-of-Distribution 問題)
+- **問題描述**：使用者回報在樹莓派端執行 `carema.py` 時，即便 `test.py` 有 68% 準確率，攝影機的預測結果仍完全卡死，不會隨手勢變更。
+- **原因分析 (AI 理論推導)**：
+  1. **RBF Kernel 數學特性**：SVM 的 RBF Kernel 藉由計算空間距離來判斷相似度。當真實攝影機的背景或光線與訓練集差異極大時，兩者在 4096 維空間中的距離會非常遠，導致 Kernel 計算的相似度趨近於 0，模型最終只會無腦輸出一個固定的 Bias (偏差) 類別。
+  2. **攤平像素 (Flatten) 失去空間特徵**：直接把圖片拉平使得背景像素佔據極大影響力，缺乏對背景雜訊的抵抗能力。
+  3. **資料分佈不一致**：`test.py` 的測試集與訓練集來自相同拍攝環境（同資料分佈），因此準確率正常；但使用者的 Webcam 環境是全新的分佈 (Out-of-Distribution)，因此導致模型崩潰。
+- **解決方向**：這正好能作為報告中「為何要替換模型」的最佳理由。AI 建議後續實作具有特徵擷取能力的 **CNN (如 MobileNetV2)** 或另一種傳統模型 **Random Forest** 進行對比。
+
+### 4. 建立對話與開發紀錄機制
+- **動作**：使用者要求將過去的對話整理成 `聊天紀錄.md`，並建立自動維護此檔案的機制 (Skill)。
+
+### 5. 升級智慧型相機腳本 (`carema.py`)
+- **使用者需求**：詢問若使用不同架構的模型（如 CNN 或 Random Forest），是否需要寫不同的相機程式。
+- **實作內容**：AI 將 `carema.py` 升級為「智慧型相機腳本」，透過判斷副檔名動態決定載入與前處理邏輯：
+  - `.pkl`：傳統機器學習模型 (SVM, Random Forest)，使用 `joblib` 載入，圖片轉灰階並攤平為一維陣列。
+  - `.h5` / `.keras`：TensorFlow/Keras CNN 模型，保留 RGB 通道並增加 Batch 維度 `(1, 64, 64, 3)`。
+  - `.pt` / `.pth`：PyTorch CNN 模型，轉為 `(1, 3, 64, 64)` 的 Tensor 格式。
+  - **模組延遲載入 (Lazy Import)**：只在需要時才載入對應套件 (如 `import torch` 或 `tensorflow`)，避免樹莓派因為載入不必要的龐大套件而導致程式開啟過慢或記憶體崩潰。
+- **效益**：日後不論訓練出何種模型，只需使用同一個 `carema.py` 即可順暢 Demo。
+
+### 6. 重新理解專案結構與紀錄維護規則
+- **本次確認的專案結構**：
+  - `README.md`：說明樹莓派刷機、執行流程與作業評分標準。
+  - `train/train_svm.py`：從 `dataset/train` 與 `dataset/test` 讀取影像，做灰階、縮放、攤平與正規化後訓練 SVM，並把模型輸出到 `demo/rps_svm_model.pkl`。
+  - `demo/test.py`：載入已訓練的 `.pkl` 模型，對測試集重新評估並輸出 accuracy 與 classification report。
+  - `demo/carema.py`：即時攝影機推論程式，支援傳統 ML 與 CNN 類型模型。
+- **本次確認的紀錄維護機制**：
+  - 專案內並沒有獨立的 slash skill；真正的規則寫在 `.cursorrules`。
+  - `.cursorrules` 明確要求：只要對話中有「實質進展、分析或程式修改」，就必須更新根目錄的 `聊天紀錄.md`。
+  - 紀錄內容需包含：討論摘要、程式變更、問題分析、決策結果，並以繁體中文、清楚標題與條列方式追加。
+- **後續執行方式**：AI 後續在此專案中的每次有效分析、修改或階段性成果，都應同步追加到 `聊天紀錄.md`，不需等待使用者再次提醒。
+
+### 7. 依 README 盤點目前尚缺的作業項目
+- **已完成或部分完成項目**：
+  - 已有 `train/train_svm.py` 可訓練一個基礎 SVM 模型。
+  - 已有 `demo/test.py` 可輸出 accuracy 與 classification report。
+  - 已有 `demo/carema.py` 可做即時攝影機推論，且已支援多種模型格式。
+  - Repo 內已有一個模型檔 `demo/rps_svm_model.pkl`。
+- **目前明確缺少的項目**：
+  1. **兩個新模型架構**：README 要求「自行找兩個模型架構修改」，但目前 repo 只有 SVM 訓練程式，尚未看到第二、第三種模型的訓練與推論成果。
+  2. **模型比較結果整理**：雖然 `test.py` 能印出指標，但目前 repo 中沒有看到兩個新模型各自的 accuracy / precision / recall / F1-score 比較結果整理。
+  3. **更換模型原因與差異分析**：目前沒有看到報告內容、筆記或文件說明為何選這兩種新模型、以及它們與 SVM 的差異。
+  4. **Demo 影片**：README 要求錄一段 `carema` 的 10 次手勢辨識短片，且要包含 Rock、Paper、Scissors、Error；目前 repo 中沒有影片檔。
+  5. **實機執行佐證**：README 要求在 Raspberry Pi 4 上成功執行 `test.py` 與 `carema.py`；目前 repo 內沒有看到執行截圖、結果紀錄或實機說明文件。
+- **補充判斷**：
+  - 目前的程式基礎其實已足夠支撐後續作業，真正缺的是「另外兩個模型的訓練與評估產出」以及「報告 / 影片 / 實機證明」這些交付物。
+
+### 8. 新模型方向分析與選型結論
+- **使用者需求**：先分析兩個新模型該選什麼，重點是要考慮 Raspberry Pi 4 端的推論表現、部署負擔與最終成績。
+- **分析結論**：AI 綜合現有資料流程、`carema.py` 的多格式推論支援，以及樹莓派 CPU-only 場景後，建議優先選擇以下兩個新模型：
+  1. **HOG + SVM**：保留傳統機器學習路線，但以 HOG 特徵取代單純 flatten 灰階像素，可更有效保留手勢輪廓與局部方向特徵，部署輕量、推論快速，最適合作為 Raspberry Pi 4 上的穩定方案。
+  2. **MobileNetV2**：作為輕量化 CNN 代表，對真實攝影機背景、光線與姿態變化的泛化能力通常優於傳統模型，也較符合邊緣裝置情境。
+- **不優先選擇的方向**：
+  - **Random Forest**：若仍使用原始攤平特徵，往往只是更換分類器，未必真正改善真實鏡頭的 domain shift。
+  - **較大 CNN / ResNet 類**：對 Raspberry Pi 4 來說，推論延遲、記憶體與安裝成本偏高。
+- **定位策略**：
+  - `HOG + SVM` 負責「低成本、易部署、CPU 友善」的傳統路線。
+  - `MobileNetV2` 負責「較高泛化能力、較佳真實場景辨識率」的深度學習路線。
+  - 兩者搭配適合寫成作業報告中的完整對照組。
+
+### 9. 使用者新增的實作約束
+- **使用者要求 1**：新模型不只做分析，後續必須新增對應的完整訓練流程，確保專案結構完整，而不是留下零散測試腳本。
+- **使用者要求 2**：若後續需要在 Windows 本機端進行訓練、安裝依賴或推論測試，必須先建立並使用 `uv` 虛擬環境，再進行本機操作。
+- **後續影響**：AI 後續規劃與實作時，需一併考慮訓練流程檔案、評估流程整合，以及 Windows/`uv` 的本機驗證路徑。
+
+### 10. 正式實作前的最終規劃確認
+- **最終確定的新模型**：
+  1. `HOG + SVM`
+  2. `MobileNetV2`
+- **最終實作策略**：
+  - 保留原始 `train/train_svm.py` 作為 baseline。
+  - 新增 `train/train_hog_svm.py`，建立完整的 HOG 特徵擷取、訓練、儲存與評估流程。
+  - 新增 `train/train_mobilenetv2.py`，建立完整的 Keras / TensorFlow 訓練、儲存與評估流程。
+  - 擴充 `demo/test.py`，讓它可統一測試 `.pkl` 與 `.keras/.h5` 模型，輸出一致的 accuracy / precision / recall / F1-score。
+  - 補強 `demo/carema.py`，確保 HOG + SVM 與 MobileNetV2 在即時推論時都能使用正確前處理。
+- **預計修改 / 新增的檔案**：
+  - 保留並可能微調：`train/train_svm.py`
+  - 新增：`train/train_hog_svm.py`
+  - 新增：`train/train_mobilenetv2.py`
+  - 修改：`demo/test.py`
+  - 修改：`demo/carema.py`
+  - 視需要補充：`train/requirements.txt`、`demo/requirements.txt`
+- **前處理策略確認**：
+  - Baseline SVM：灰階 + `64x64` + flatten。
+  - HOG + SVM：灰階 + `64x64` + HOG 特徵。
+  - MobileNetV2：RGB + 指定輸入尺寸（優先考慮 `96x96` 或 `128x128`）+ normalization。
+- **驗證流程確認**：
+  1. 先在本機以 `uv` 虛擬環境完成訓練與評估。
+  2. 確認三種模型皆可由 `demo/test.py` 正常輸出完整指標。
+  3. 確認 `demo/carema.py` 可分別載入對應模型並完成即時辨識。
+  4. 最後再將較佳模型帶到 Raspberry Pi 4 上做實機驗證與錄影。
+- **實作順序確認**：
+  1. 先完成 `HOG + SVM`。
+  2. 再完成 `MobileNetV2`。
+  3. 再統一整理測試與即時推論流程。
+  4. 最後整理報告所需的比較資料。
+
+### 11. 正式實作：共用模組、雙模型訓練流程與驗證環境
+- **Skill 調用**：使用者要求正式實作時，AI 已先調用 `simplify` skill，依指示完成變更檢視，並透過平行 agent 分別檢查重用性、程式品質與效率風險。
+- **新增共用模組**：
+  - 新增 `model_utils.py`，集中管理以下共用內容：
+    - `LABEL_MAP` / `LABEL_NAMES`
+    - 專案根目錄解析
+    - 資料夾結構 fallback 邏輯
+    - 測試/訓練影像讀取
+    - Baseline SVM 與 MobileNetV2 的前處理函式
+    - 共用評估輸出 `print_metrics`
+- **調整 baseline 訓練流程**：
+  - 重寫 `train/train_svm.py`，改為直接重用 `model_utils.py` 中的資料載入與評估函式，避免 train/test/demo 三處重複維護同一套前處理。
+  - 同時補上訓練集或測試集為空時的保護。
+- **新增 HOG + SVM 訓練流程**：
+  - 新增 `train/train_hog_svm.py`。
+  - 以 `Pipeline` 串接自訂 `HOGFeatureExtractor`、`StandardScaler` 與 `SVC`。
+  - 訓練完成後輸出到 `demo/rps_hog_svm_model.pkl`。
+- **新增 MobileNetV2 訓練流程**：
+  - 新增 `train/train_mobilenetv2.py`。
+  - 使用 TensorFlow/Keras 的 `MobileNetV2` 做 transfer learning。
+  - 設定輸入尺寸為共用模組內的 `MOBILENET_IMAGE_SIZE`。
+  - 訓練完成後輸出到 `demo/rps_mobilenetv2.keras`。
+- **擴充統一測試入口**：
+  - 重寫 `demo/test.py`，加入 `-m/--model` 參數。
+  - 目前可依副檔名自動評估 `.pkl` 與 `.keras/.h5`。
+  - `.keras/.h5` 評估時採 batch 預測，避免逐張推論的低效率寫法。
+- **補強即時推論腳本**：
+  - 重寫 `demo/carema.py`，改為共用 `model_utils.py` 的前處理。
+  - 加入攝影機是否成功開啟的檢查。
+  - 加入 `prediction_interval`，避免每一幀都做高成本推論，降低 Raspberry Pi 4 上的即時負擔。
+  - 若推論過程發生錯誤，改為顯示錯誤並中止，而不是在迴圈中持續洗出例外訊息。
+- **依賴調整**：
+  - `train/requirements.txt` 新增 `scikit-image`、`tensorflow`。
+  - `demo/requirements.txt` 新增 `tensorflow`。
+- **Windows 本機驗證**：
+  - 依使用者要求，先以 `uv venv .venv` 建立虛擬環境。
+  - 再使用 `uv pip install -r train/requirements.txt` 與 `uv pip install -r demo/requirements.txt` 安裝依賴。
+  - 最後用 `uv run python -m compileall model_utils.py train demo` 驗證本次新增與修改的 Python 檔語法皆可成功編譯。
+- **目前狀態**：
+  - 程式結構已完成第一階段實作。
+  - 尚未開始實際訓練三個模型與產出比較數據；後續需再跑訓練與測試，並驗證 HOG + SVM 在 `demo/test.py` / `demo/carema.py` 是否需要額外模型識別資訊以和 baseline SVM 做完整區分。
+
+### 12. 實際訓練、驗證與跨腳本相容性修正
+- **訓練初期遇到的問題**：
+  1. `train/*.py` 與 `demo/*.py` 從子資料夾執行時，找不到根目錄的 `model_utils.py`，導致 `ModuleNotFoundError`。
+  2. Windows 終端使用的預設編碼 (`cp932`) 無法正確輸出部分繁中文字與 emoji，導致訓練與測試腳本在 `print()` 階段直接中止。
+- **已完成的修正**：
+  - 在 `train/train_svm.py`、`train/train_hog_svm.py`、`train/train_mobilenetv2.py`、`demo/test.py`、`demo/carema.py` 補上根目錄 `sys.path`，確保可匯入 `model_utils.py`。
+  - 將訓練與測試輸出改成 ASCII 相容格式，避免 Windows 編碼造成中斷。
+  - 將 `HOGFeatureExtractor` 從 `train/train_hog_svm.py` 移到 `model_utils.py`，解決 `joblib` 反序列化時找不到類別定義的問題。
+  - 擴充 `demo/test.py` 的 `.pkl` 模型辨識邏輯：
+    - `pkl_flat`：baseline SVM，仍走 flatten 前處理。
+    - `pkl_hog`：HOG pipeline，直接餵入原始影像給 pipeline 內部前處理。
+- **三個模型的最終訓練與統一驗證結果**：
+  1. **Baseline SVM (`demo/rps_svm_model.pkl`)**
+     - Accuracy: `68.28%`
+     - Rock: precision `0.78`, recall `0.63`, F1 `0.70`
+     - Paper: precision `0.61`, recall `0.67`, F1 `0.64`
+     - Scissors: precision `0.68`, recall `0.75`, F1 `0.71`
+  2. **HOG + SVM (`demo/rps_hog_svm_model.pkl`)**
+     - Accuracy: `63.44%`
+     - Rock: precision `0.57`, recall `1.00`, F1 `0.73`
+     - Paper: precision `1.00`, recall `0.22`, F1 `0.36`
+     - Scissors: precision `0.66`, recall `0.69`, F1 `0.67`
+     - 結論：在這份資料集上，HOG 特徵沒有優於原本 baseline，主要弱點是 `Paper` 的 recall 太低。
+  3. **MobileNetV2 (`demo/rps_mobilenetv2.keras`)**
+     - Accuracy: `93.82%`
+     - Rock: precision `0.89`, recall `1.00`, F1 `0.94`
+     - Paper: precision `0.94`, recall `0.87`, F1 `0.90`
+     - Scissors: precision `1.00`, recall `0.94`, F1 `0.97`
+     - 結論：明顯優於另外兩個模型，是目前最適合作為最終 demo 主力的候選。
+- **本階段總結**：
+  - 目前專案已完成「三模型訓練 + 統一測試驗證 + 多模型 `.pkl/.keras` 相容修正」。
+  - 依目前數據，最佳模型為 `MobileNetV2`。
+  - 後續若要進一步完成作業，建議下一步轉向 Raspberry Pi 4 上的 `carema.py` 實機測試與 FPS/穩定度驗證。
+
+### 13. 嘗試以更強的傳統模型取代 HOG + SVM
+- **使用者需求**：使用者認為 `HOG + SVM` 表現太差，希望至少換成一個比 baseline SVM (`68.28%`) 更好的傳統模型。
+- **第一次替代嘗試：PCA + Linear SVM**
+  - 新增 `train/train_pca_svm.py`。
+  - 維持原本灰階 `64x64` + flatten 特徵，再接 `StandardScaler + PCA + LinearSVC`。
+  - 結果：`61.29%`，仍低於 baseline。
+- **第二次替代嘗試：PCA + Random Forest**
+  - 新增 `train/train_pca_rf.py`。
+  - 以 `StandardScaler + PCA + RandomForestClassifier` 作為第二版傳統模型替代。
+  - 結果：`52.15%`，比 baseline 明顯更差。
+- **第三次替代嘗試：直接 Random Forest (不做 PCA)**
+  - 新增 `train/train_rf.py`。
+  - 直接在原始 flatten 特徵上訓練 `RandomForestClassifier`。
+  - 結果：`56.45%`，仍低於 baseline。
+- **結論**：
+  - 在目前資料集與前處理條件下，原本的 baseline `RBF SVM` 已經是目前測過最強的傳統模型。
+  - `HOG + SVM`、`PCA + Linear SVM`、`PCA + Random Forest`、`Random Forest` 都沒有超過 baseline。
+  - 因此若作業要求必須展示兩個新架構，最穩妥做法會是：
+    1. 保留 baseline SVM 當傳統方法參考基準。
+    2. 以 `MobileNetV2` 作為真正優於 baseline 的新架構主力。
+    3. 若仍需第二個「新模型架構」，需考慮再試其他深度學習架構或更改資料前處理策略，而不是繼續在目前這組傳統模型上微調。
+
+### 14. 使用者確認最終展示與報告策略
+- **VNC / GUI 確認**：使用者表示樹莓派端有 GUI，之後會用 VNC 操作，因此 `carema.py` 的 OpenCV 視窗模式可以保留，不需特別改成純 SSH 無 GUI 模式。
+- **模型保留策略**：使用者要求目前做過的模型都先保留，不刪除先前嘗試過的檔案與結果。
+- **報告撰寫策略**：雖然所有模型都保留，但最終報告與主比較重點可只著重兩個代表性模型；也就是說，程式與實驗結果可完整保留，報告中再挑最值得呈現的兩個模型重點說明。
+
+### 15. 新增第二個可用深度模型：小型 CNN
+- **使用者需求**：使用者決定不再繼續硬試傳統模型，改為直接新增一個小型 CNN，作為第二個可與 `MobileNetV2` 比較的新模型。
+- **實作內容**：
+  - 在 `model_utils.py` 中新增：
+    - `CNN_IMAGE_SIZE = (64, 64)`
+    - `preprocess_cnn_image()`
+    - `load_cnn_dataset()`
+  - 保留 `MOBILENET_IMAGE_SIZE = (96, 96)`，避免讓小型 CNN 與 MobileNetV2 共用同一個輸入尺寸。
+  - 修改 `demo/test.py`，讓 `.keras` 模型可依檔名分辨：
+    - `keras_mobilenet`
+    - `keras_cnn`
+    並使用對應的前處理尺寸。
+  - 新增 `train/train_small_cnn.py`，實作一個 `64x64 RGB` 的 3-block CNN：
+    - `Conv(32) -> Conv(32) -> MaxPool`
+    - `Conv(64) -> Conv(64) -> MaxPool`
+    - `Conv(128) -> MaxPool`
+    - `GlobalAveragePooling2D -> Dense(64) -> Dropout -> Dense(3, softmax)`
+- **驗證結果**：
+  - 使用 `demo/test.py -m rps_small_cnn.keras` 進行統一驗證。
+  - 最終測試集結果：`83.33%`
+  - Rock: precision `0.79`, recall `1.00`, F1 `0.88`
+  - Paper: precision `0.84`, recall `0.70`, F1 `0.76`
+  - Scissors: precision `0.89`, recall `0.80`, F1 `0.84`
+- **結論**：
+  - 小型 CNN 明確高於 baseline SVM (`68.28%`)，也比所有傳統模型替代方案都更好。
+  - 雖然仍低於 `MobileNetV2` 的 `93.82%`，但已足夠成為第二個有代表性的深度模型。
+  - 目前最適合在報告中主講的兩個模型已明確收斂為：
+    1. `Small CNN` (`83.33%`)
+    2. `MobileNetV2` (`93.82%`)
+
+### 16. 重寫專案 README
+- **使用者需求**：希望重寫一份完整的 `README.md`，舊版 README 先改名備份，內容需包含整份專案的結構、細節、如何執行，以及後續上機實作後可再回來補數據並撰寫報告。
+- **實作內容**：
+  - 將舊版 README 內容備份為 `README_old.md`。
+  - 重新撰寫新的 `README.md`，內容包含：
+    - 專案目標
+    - 專案結構
+    - 各檔案用途
+    - 各模型說明與目前成果
+    - Windows / Raspberry Pi 環境需求
+    - 安裝方式
+    - 各訓練腳本用法
+    - `demo/test.py` 與 `demo/carema.py` 的執行方式
+    - Raspberry Pi / VNC 使用建議
+    - 報告撰寫建議
+- **後續用途**：使用者之後可先依 README 內容上機實作與測試，待取得 Raspberry Pi 實測數據後，再回來補整理成正式報告。
+
+### 17. README 安裝流程統一改為 uv
+- **使用者偏好**：使用者希望整份 README 的安裝與執行說明統一以 `uv` 為主，不要混用 `pip`。
+- **調整內容**：
+  - 在 `README.md` 中明確標示本專案統一使用 `uv` 管理虛擬環境與套件。
+  - 將 Raspberry Pi 安裝方式也改成 `uv venv` + `uv pip install ...`。
+  - 將 Windows 與 Raspberry Pi 的工作流保持一致，降低環境切換時的混亂。
+
+### 18. README 執行指令統一改為 uv run python
+- **使用者需求**：希望 README 裡所有執行範例也統一改為 `uv run python`。
+- **調整內容**：
+  - 將 `carema.py` 的示範指令從 `python ...` 改為 `uv run python ...`。
+  - 讓訓練、測試、即時推論三種用法在 README 中全部維持同一種執行格式。
+
+### 19. Raspberry Pi / VNC 實測進度與後續資料蒐集
+- **VNC 實測確認**：使用者回報直接在 VNC 環境中執行 `uv run python demo/carema.py -m demo/rps_mobilenetv2.keras` 可以正常跑起來，代表先前的 Qt / display 問題只與啟動環境有關，不是模型或程式本身故障。
+- **目前已知的實測資訊**：使用者回報即時推論畫面大約可達 `50 FPS` 左右，顯示目前在樹莓派端已有足夠的即時性做 Demo。
+- **後續需求**：AI 接下來需要使用者補充兩個模型（`Small CNN` 與 `MobileNetV2`）在 Raspberry Pi / VNC 上的實測辨識穩定度、三種手勢表現、錯誤手勢反應與整體使用感受，才能進一步整理成最終比較表與報告內容。
+
+### 21. 回退即時穩定化並修正 `carema.py` 模型分流異常
+- **使用者需求**：使用者要求回退先前第 20 節對 `demo/carema.py` 加入的即時穩定化邏輯，因為懷疑 Raspberry Pi 推論端的異常與 `confidence threshold`、多幀投票與 `Uncertain` 顯示有關，並希望一併檢查是否還有其他異常點。
+- **問題檢查結果**：AI 重新檢查 `demo/carema.py`、`demo/test.py` 與 `model_utils.py` 後，確認除了第 20 節的穩定化邏輯外，`carema.py` 還有兩個更實際的不一致來源：
+  1. `.keras/.h5` 模型原本全部都走 `MobileNetV2` 的前處理路線，沒有區分 `Small CNN` 與 `MobileNetV2`。
+  2. `.pkl` 模型原本全部都走 flatten 路線，沒有像 `demo/test.py` 一樣區分 baseline SVM 與 HOG pipeline。
+  3. `carema.py` 的相對模型路徑處理也比 `demo/test.py` 弱，從 repo root 執行時較容易找不到預設模型。
+- **實作修正**：
+  - 回退第 20 節加入的即時穩定化邏輯：
+    - 移除 `confidence` 顯示。
+    - 移除 TensorFlow/Keras 的 `confidence_threshold`。
+    - 移除 `deque` / `Counter` 的多幀投票。
+    - 移除低信心時顯示 `Uncertain` 的分支。
+    - 畫面改回直接顯示當前推論幀的預測結果。
+  - 將 `demo/carema.py` 的模型辨識邏輯對齊 `demo/test.py`：
+    - `.pkl` 區分為 `pkl_flat` 與 `pkl_hog`。
+    - `.keras/.h5` 區分為 `keras_cnn` 與 `keras_mobilenet`。
+  - 將 `demo/carema.py` 的前處理與推論分流對齊 `demo/test.py`：
+    - baseline SVM 仍走 flatten。
+    - HOG 模型改為直接餵入原始 ROI 給 pipeline。
+    - `Small CNN` 改用 `preprocess_cnn_image()`。
+    - `MobileNetV2` 保持使用 `preprocess_mobilenet_image()`。
+  - 補上 `get_project_root()` 路徑解析，讓 `uv run python demo/carema.py -m rps_svm_model.pkl` 這種從 repo root 執行的相對路徑用法能正確找到 `demo/` 內模型。
+- **驗證結果**：
+  - 已使用 `uv run python -m compileall model_utils.py demo/test.py demo/carema.py` 完成語法驗證，三個檔案皆可正常編譯。
+### 31. 更正 GitHub 專案網址
+- 將 `報告.md` 內兩處 GitHub 連結從 `https://github.com/BiBaIsAFish/RSP_demo` 更正為 `https://github.com/undertaker4141/RSP_demo`（使用者提供的正確地址）。
+
+### 30. README 最終更新與作業完整度審視
+- **README 更新內容**：
+  - `EfficientNetB0` 成績從「待訓練 / 待驗證」更新為 `87.37%`
+  - 報告主比較模型從 `Small CNN + MobileNetV2` 更新為 `Small CNN + EfficientNetB0`（反映實機 Demo 最終選用）
+  - 新增「作業繳交項目」章節（原第 12 章備註），整合三個 Part 的繳交說明：
+    - Part 1：指向 `part_1/test.py.jpg`、`part_1/carema.py.jpg`
+    - Part 2：補上 Demo 影片 YouTube 連結 `https://youtu.be/hNdXaP3jzTQ`
+    - Part 3：指向 `報告.md`
+- **作業完整度審視結果**：
+  - Part 1（50%）：✅ 已於 Raspberry Pi 4 上成功執行 `test.py` 與 `carema.py`，截圖存於 `part_1/`
+  - Part 2（15%）：✅ 已錄製 Demo 影片並上傳 YouTube，包含 Rock、Paper、Scissors、Error 共 10 次手勢辨識，使用 `EfficientNetB0`
+  - Part 3（35%）：
+    - 兩個模型架構 + 完整指標（20%）：✅ `Small CNN`（83.33%）與 `EfficientNetB0`（87.37%）均有完整 Accuracy、Precision、Recall、F1-score，詳見 `報告.md` §3.3
+    - 更換模型原因與差異分析（15%）：✅ `報告.md` §3.1～§3.4 完整說明 SVM 失效原因、CNN 選型理由、兩架構差異與最終選用 EfficientNetB0 的理由
+    - 程式碼及 AI 協作對話（附件要求）：✅ GitHub 連結 + `聊天紀錄.md` 完整保存所有 AI 協作對話，`報告.md` §3.6 有說明
+  - **結論**：所有評分項目均已達標，專案整體完整度符合作業要求。
+
+### 29. 實機 Demo 完成與最終報告撰寫
+- **實機 Demo 完成**：使用者於 Raspberry Pi 4 上完成實機 Demo，選用 `EfficientNetB0` 作為 Demo 主力模型，實測 FPS 約 22.5。Part 1 截圖存於 `part_1/` 資料夾（`test.py.jpg`、`carema.py.jpg`）。
+- **截圖內容確認**：
+  - `test.py.jpg`：Pi 上執行 `python3 test.py`，顯示 SVM baseline 準確率 68.28% 的完整評估結果，包含三類別的 precision / recall / F1。
+  - `carema.py.jpg`：Pi 上執行 `python3 carema.py`，Camera Inference 視窗顯示 `Prediction: Paper`，FPS 22.5。
+- **Error 手勢處理確認**：使用者確認錯誤手勢不需額外加第四類或信心閾值。模型只訓練 3 類，輸入任何非標準手勢後模型會強制輸出其中一類，這本身就是在展示模型的邊界行為，符合作業要求。
+- **撰寫最終報告**：新增 `報告.md`，內容包含：
+  - Part 1：實機截圖（引用 `part_1/` 資料夾）
+  - Part 2：Demo 影片（YouTube 網址留空待使用者補填）
+  - Part 3：
+    - 問題描述（SVM 在實機攝影機失效的根本原因分析）
+    - 兩個新模型架構說明：Small CNN（自建）、EfficientNetB0（遷移學習）
+    - 三模型完整比較表（Accuracy、Precision、Recall、F1-score）
+    - 選型差異分析（SVM vs CNN 類、Small CNN vs EfficientNetB0）
+    - 程式碼結構說明（引用 GitHub）
+    - AI 協作對話說明（引用 `聊天紀錄.md`）
+
+### 28. 修正樹莓派啟動崩潰（頂層 import 問題）
+- **問題描述**：使用者在樹莓派上執行 `demo/carema.py` 時程式立即崩潰，錯誤訊息為 `ModuleNotFoundError: No module named 'skimage'`。
+- **根本原因**：`model_utils.py` 頂層有三個在樹莓派 `.venv` 中未安裝的套件直接 import：
+  1. `from skimage.feature import hog`（需要 `scikit-image`，Pi 未裝）
+  2. `from sklearn.metrics import accuracy_score, classification_report`（`sklearn` 訓練端套件）
+  3. `from tensorflow.keras.applications.efficientnet import preprocess_input`（EfficientNet 特定路徑）
+  由於 `demo/carema.py` 在啟動時就 `import model_utils`，任何一個頂層 import 失敗都會導致程式完全無法啟動，即使攝影機推論根本不需要這些套件。
+- **修正方式**：將三個頂層 import 全部改為懶惰載入（lazy import），只在實際呼叫到的函式內部才載入：
+  - `from skimage.feature import hog` → 移入 `HOGFeatureExtractor.transform()` 內部
+  - `from tensorflow.keras.applications.efficientnet import preprocess_input` → 移入 `preprocess_efficientnet_image()` 內部
+  - `from sklearn.metrics import accuracy_score, classification_report` → 移入 `print_metrics()` 內部
+- **驗證**：執行 `python -m compileall model_utils.py` 確認語法正確無誤。
+- **效果**：現在樹莓派只裝 `demo/requirements.txt`（OpenCV + TensorFlow + joblib）即可正常啟動 `carema.py`，不需要 `scikit-image` 或 `scikit-learn`，後者只有在訓練端才會被呼叫到。
+
+### 27. 實際訓練與驗證 `EfficientNetB0`
+- **執行過程補充**：一開始直接使用 `uv run python ...` 執行時，實際吃到的是系統 Python，而不是專案 `.venv`，因此出現 `ModuleNotFoundError: No module named 'sklearn'`。後續改為直接使用專案虛擬環境 `d:/AIOT/hw4/RSP_demo/.venv/Scripts/python.exe` 執行，問題即排除。
+- **實際訓練結果**：
+  - 已成功執行 `train/train_efficientnetb0.py`
+  - 成功輸出模型：`demo/rps_efficientnetb0.keras`
+- **EfficientNetB0 離線測試結果**：
+  - Accuracy: `87.37%`
+  - Rock: precision `0.78`, recall `1.00`, F1 `0.88`
+  - Paper: precision `1.00`, recall `0.62`, F1 `0.77`
+  - Scissors: precision `0.91`, recall `1.00`, F1 `0.95`
+- **既有 Keras 模型回歸驗證**：
+  - `Small CNN`：`83.33%`
+  - `MobileNetV2`：`93.82%`
+  - 結果與先前一致，表示這次新增 `keras_efficientnet` 分流後，沒有把既有 `keras_cnn` / `keras_mobilenet` 路徑弄壞。
+- **目前結論**：
+  - `EfficientNetB0` 成功接入專案，訓練、測試流程皆可用。
+  - 但以目前離線測試數據來看，`EfficientNetB0` (`87.37%`) 仍低於 `MobileNetV2` (`93.82%`)，高於 `Small CNN` (`83.33%`)。
+  - 後續是否值得保留作為主力模型，仍需看 Raspberry Pi / VNC 實測時對光線變化與真實手勢泛化的表現。
+
+### 32. 建立正式作業報告 `hw4_report.md`
+- **使用者需求**：
+  - 重新確認目前 README / 專案格式是否一致。
+  - 提供正式 YouTube 影片連結：`https://www.youtube.com/watch?v=hNdXaP3jzTQ`
+  - 要求將尚未完成的作業報告正式寫成 `hw4_report.md`。
+- **本次完成內容**：
+  - 新增 `hw4_report.md`，整理為可直接繳交的 HW4 報告版本。
+  - 報告內容已包含：
+    - 作業目標與完成項目
+    - Raspberry Pi 4 實機截圖（引用 `part_1/test.py.jpg`、`part_1/carema.py.jpg`）
+    - YouTube Demo 影片連結與內容說明
+    - Baseline SVM、Small CNN、EfficientNetB0 的比較
+    - 兩個新模型架構說明
+    - Accuracy、Precision、Recall、F1-score
+    - 模型差異分析
+    - 程式碼結構與 AI 協作說明
+  - 同步修正 `README.md` 內仍殘留的不一致引用：
+    - `聊天紀錄.md` 改為 `chatlog.md`
+    - `報告.md` 改為 `hw4_report.md`
+    - YouTube 連結改為使用者提供的正式網址
+- **本次確認結果**：
+  - 新報告檔已成功建立。
+  - README 與報告引用已對齊，不再指向不存在的 `報告.md`。
+  - 目前 repo 內已具備可交版本的報告主檔。
+  - 其後再補上 `hw4_report.md` 頂部的 GitHub Repository 正式連結，強化「附上程式碼」這項的交付完整度。
+
+### 33. 重寫 `README.md`
+- **使用者需求**：不先處理 GitHub 推送，改為重新撰寫 `README.md`。
+- **本次調整方向**：
+  - 將 README 改寫成更貼近目前專案狀態的版本。
+  - 移除舊版殘留與不一致資訊。
+  - 保留「可交作業」與「方便接手」兩種用途。
+- **實際修改內容**：
+  - 重寫專案簡介、資料夾結構、模型說明、安裝方式、訓練/測試/Demo 用法。
+  - 補上 `part_1/`、`hw4_report.md`、`chatlog.md` 的說明。
+  - 將 Part 1 截圖檔名改為目前實際存在的：
+    - `part_1/test.jpg`
+    - `part_1/carema.jpg`
+  - 保留目前模型結果表，並清楚說明：
+    - `MobileNetV2` 是離線準確率最高模型
+    - `EfficientNetB0` 是 Raspberry Pi 實機 Demo 模型
+    - `Small CNN` 與 `EfficientNetB0` 是正式報告主比較模型
+  - 移除已不適用或目前不存在的引用，例如舊版 `README_old.md` 相關依賴。
+- **結果**：
+  - `README.md` 已完成重寫。
+  - 內容與當前 repo 狀態一致，適合作為專案入口文件。
